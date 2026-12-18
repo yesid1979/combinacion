@@ -195,7 +195,7 @@ public class HtmlToWordXmlConverter {
             } else if (tagName.equals("img")) {
                 processImage(el, xml, doc, maxImageWidth);
             } else if (tagName.equals("ul") || tagName.equals("ol")) {
-                processList(el, xml, doc, inheritedAlign, tagName);
+                processList(el, xml, doc, inheritedAlign, tagName, maxImageWidth);
             } else if (hasBlockDescendant(el)) {
                 String align = extractAlign(el, inheritedAlign);
                 boolean isBold = inheritedBold || tagName.equals("b") || tagName.equals("strong") ||
@@ -336,9 +336,20 @@ public class HtmlToWordXmlConverter {
     }
 
     private static void processImage(Element el, StringBuilder xml, XWPFDocument doc, double maxWidth) {
+        String runXml = buildImageRunXml(el, doc, maxWidth);
+        if (!runXml.isEmpty()) {
+            // La imagen se posiciona en su propio párrafo centrado con espaciado vertical
+            xml.append("<w:p>")
+                    .append("<w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"120\" w:after=\"120\"/></w:pPr>")
+                    .append(runXml)
+                    .append("</w:p>");
+        }
+    }
+
+    private static String buildImageRunXml(Element el, XWPFDocument doc, double maxWidth) {
         String src = el.attr("src");
         if (src == null || src.trim().isEmpty())
-            return;
+            return "";
 
         try {
             byte[] imgBytes = null;
@@ -430,10 +441,8 @@ public class HtmlToWordXmlConverter {
                 long heightEmu = heightPx * 9525;
                 int id = (int) (Math.random() * 100000);
 
-                // La imagen se posiciona en su propio párrafo centrado con espaciado vertical
-                xml.append("<w:p>")
-                        .append("<w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"120\" w:after=\"120\"/></w:pPr>")
-                        .append("<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\">")
+                StringBuilder runXml = new StringBuilder();
+                runXml.append("<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\">")
                         .append("<wp:extent cx=\"").append(widthEmu).append("\" cy=\"").append(heightEmu).append("\"/>")
                         .append("<wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>")
                         .append("<wp:docPr id=\"").append(id).append("\" name=\"Picture ").append(id).append("\"/>")
@@ -449,12 +458,13 @@ public class HtmlToWordXmlConverter {
                         .append("\" cy=\"").append(heightEmu).append("\"/></a:xfrm>")
                         .append("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>")
                         .append("</pic:pic></a:graphicData></a:graphic>")
-                        .append("</wp:inline></w:drawing></w:r>")
-                        .append("</w:p>");
+                        .append("</wp:inline></w:drawing></w:r>");
+                return runXml.toString();
             }
         } catch (Exception e) {
             e.printStackTrace();
         }
+        return "";
     }
 
     private static void processTable(Element el, StringBuilder xml, XWPFDocument doc, boolean inheritedBold,
@@ -631,7 +641,7 @@ public class HtmlToWordXmlConverter {
     }
 
     private static void processList(Element el, StringBuilder xml, XWPFDocument doc, String inheritedAlign,
-            String tagName) {
+            String tagName, double maxImageWidth) {
         String ulAlign = extractAlign(el, inheritedAlign);
         int counter = 1;
         for (Element li : el.children()) {
@@ -640,31 +650,94 @@ public class HtmlToWordXmlConverter {
                     continue;
                 }
                 String align = extractAlign(li, ulAlign);
-                xml.append("<w:p><w:pPr>");
-                xml.append("<w:jc w:val=\"").append(align.isEmpty() ? "both" : align).append("\"/>");
-                xml.append("<w:spacing w:before=\"0\" w:after=\"40\" w:line=\"240\" w:lineRule=\"auto\"/>");
-                xml.append("<w:ind w:left=\"180\" w:hanging=\"180\"/>");
-                xml.append("<w:tabs><w:tab w:val=\"left\" w:pos=\"180\"/></w:tabs>");
-                xml.append("</w:pPr>");
+                String targetAlign = align.isEmpty() ? "both" : align;
 
-                xml.append(
-                        "<w:r><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\" w:cs=\"Arial\"/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr><w:t>");
-                if (tagName.equalsIgnoreCase("ol")) {
-                    xml.append(counter).append(".");
-                } else {
-                    xml.append("•");
-                }
-                xml.append("</w:t></w:r><w:r><w:tab/></w:r>");
                 if (tagName.equalsIgnoreCase("ol")) {
                     stripLeadingNumber(li, counter);
                 } else {
                     stripLeadingBullet(li);
                 }
-                processInlineChildren(li, xml, doc, false, false, false, 22);
-                xml.append("</w:p>");
+
+                String bulletRun = "<w:r><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\" w:cs=\"Arial\"/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr><w:t>"
+                        + (tagName.equalsIgnoreCase("ol") ? (counter + ".") : "•")
+                        + "</w:t></w:r><w:r><w:tab/></w:r>";
+
+                if (!hasBlockDescendant(li)) {
+                    xml.append("<w:p><w:pPr>")
+                            .append("<w:jc w:val=\"").append(targetAlign).append("\"/>")
+                            .append("<w:spacing w:before=\"0\" w:after=\"40\" w:line=\"240\" w:lineRule=\"auto\"/>")
+                            .append("<w:ind w:left=\"180\" w:hanging=\"180\"/>")
+                            .append("<w:tabs><w:tab w:val=\"left\" w:pos=\"180\"/></w:tabs>")
+                            .append("</w:pPr>")
+                            .append(bulletRun);
+                    processInlineChildren(li, xml, doc, false, false, false, 22, maxImageWidth);
+                    xml.append("</w:p>");
+                } else {
+                    // El <li> contiene imágenes o bloques internos: emitir texto de viñeta e imágenes/bloques como párrafos hermanos válidos
+                    boolean bulletUsed = false;
+                    List<Node> inlineGroup = new ArrayList<>();
+                    for (Node child : li.childNodes()) {
+                        if (hasBlockDescendant(child) || isBlockNode(child)) {
+                            if (!inlineGroup.isEmpty()) {
+                                flushListInlineGroup(inlineGroup, xml, doc, targetAlign, !bulletUsed ? bulletRun : null, maxImageWidth);
+                                bulletUsed = true;
+                                inlineGroup.clear();
+                            } else if (!bulletUsed) {
+                                // Si la imagen/bloque está al principio del <li>, emitir el marcador solo antes del bloque
+                                xml.append("<w:p><w:pPr><w:jc w:val=\"").append(targetAlign)
+                                        .append("\"/><w:spacing w:before=\"0\" w:after=\"20\" w:line=\"240\" w:lineRule=\"auto\"/>")
+                                        .append("<w:ind w:left=\"180\" w:hanging=\"180\"/><w:tabs><w:tab w:val=\"left\" w:pos=\"180\"/></w:tabs></w:pPr>")
+                                        .append(bulletRun).append("</w:p>");
+                                bulletUsed = true;
+                            }
+                            processNodeAsBlock(child, xml, doc, 1, targetAlign, false, maxImageWidth);
+                        } else {
+                            inlineGroup.add(child);
+                        }
+                    }
+                    if (!inlineGroup.isEmpty()) {
+                        flushListInlineGroup(inlineGroup, xml, doc, targetAlign, !bulletUsed ? bulletRun : null, maxImageWidth);
+                        inlineGroup.clear();
+                    }
+                }
                 counter++;
             }
         }
+    }
+
+    private static void flushListInlineGroup(List<Node> nodes, StringBuilder xml, XWPFDocument doc, String align,
+            String bulletRun, double maxImageWidth) {
+        boolean hasText = false;
+        for (Node n : nodes) {
+            if (n instanceof TextNode && !((TextNode) n).text().trim().isEmpty()) {
+                hasText = true;
+                break;
+            }
+            if (n instanceof Element && (!((Element) n).text().trim().isEmpty() || !((Element) n).select("img").isEmpty())) {
+                hasText = true;
+                break;
+            }
+        }
+        if (!hasText && bulletRun == null) {
+            return;
+        }
+        xml.append("<w:p><w:pPr>")
+                .append("<w:jc w:val=\"").append(align).append("\"/>")
+                .append("<w:spacing w:before=\"0\" w:after=\"40\" w:line=\"240\" w:lineRule=\"auto\"/>")
+                .append("<w:ind w:left=\"180\"");
+        if (bulletRun != null) {
+            xml.append(" w:hanging=\"180\"/><w:tabs><w:tab w:val=\"left\" w:pos=\"180\"/></w:tabs>");
+        } else {
+            xml.append("/>");
+        }
+        xml.append("</w:pPr>");
+        if (bulletRun != null) {
+            xml.append(bulletRun);
+        }
+        for (Node n : nodes) {
+            processInlineNode(n, xml, doc, false, false, false, 22, maxImageWidth);
+        }
+        xml.append("</w:p>");
     }
 
     private static boolean stripLeadingNumber(Node node, int counter) {
@@ -688,8 +761,13 @@ public class HtmlToWordXmlConverter {
 
     private static void processInlineChildren(Node parent, StringBuilder xml, XWPFDocument doc, boolean bold,
             boolean italic, boolean underline, int fontSize) {
+        processInlineChildren(parent, xml, doc, bold, italic, underline, fontSize, 450.0);
+    }
+
+    private static void processInlineChildren(Node parent, StringBuilder xml, XWPFDocument doc, boolean bold,
+            boolean italic, boolean underline, int fontSize, double maxImageWidth) {
         for (Node child : parent.childNodes()) {
-            processInlineNode(child, xml, doc, bold, italic, underline, fontSize);
+            processInlineNode(child, xml, doc, bold, italic, underline, fontSize, maxImageWidth);
         }
     }
 
@@ -719,6 +797,11 @@ public class HtmlToWordXmlConverter {
 
     private static void processInlineNode(Node node, StringBuilder xml, XWPFDocument doc, boolean bold, boolean italic,
             boolean underline, int fontSize) {
+        processInlineNode(node, xml, doc, bold, italic, underline, fontSize, 450.0);
+    }
+
+    private static void processInlineNode(Node node, StringBuilder xml, XWPFDocument doc, boolean bold, boolean italic,
+            boolean underline, int fontSize, double maxImageWidth) {
         if (node instanceof TextNode) {
             String text = ((TextNode) node).text();
             if (text.isEmpty())
@@ -738,6 +821,10 @@ public class HtmlToWordXmlConverter {
             Element el = (Element) node;
             String tag = el.tagName().toLowerCase();
 
+            if (tag.equals("img")) {
+                xml.append(buildImageRunXml(el, doc, maxImageWidth));
+                return;
+            }
             if (tag.equals("b") || tag.equals("strong"))
                 bold = true;
             if (tag.equals("i") || tag.equals("em"))
@@ -750,7 +837,7 @@ public class HtmlToWordXmlConverter {
             }
 
             for (Node child : el.childNodes()) {
-                processInlineNode(child, xml, doc, bold, italic, underline, fontSize);
+                processInlineNode(child, xml, doc, bold, italic, underline, fontSize, maxImageWidth);
             }
         }
     }

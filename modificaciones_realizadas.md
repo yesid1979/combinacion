@@ -796,5 +796,22 @@
   * En `SupervisionReportGenerator.generarDocx`, se agregó la misma guarda sobre `acXml` en la celda de Actividades para garantizar que siempre cierre con `</w:p>` (añadiendo `<w:p/>` si estuviera vacío o terminara en `</w:tbl>`).
   * **Verificación:** Se regeneraron ambos `.docx` del informe `438` y se validó su estructura OpenXML (`tbl_in_p=0, empty_tr=0, bad_tc=0`).
 
+---
+
+## Fecha: 18 de Diciembre de 2026
+
+### 1. Renderizado de Imágenes Incrustadas dentro de Listas HTML (`<ul>` / `<ol>` / `<li>`) en Word
+* **Archivos Modificados:**
+  * [src/main/java/com/combinacion/util/HtmlToWordXmlConverter.java](file:///src/main/java/com/combinacion/util/HtmlToWordXmlConverter.java)
+  * `target/combinacion/WEB-INF/classes/com/combinacion/util/HtmlToWordXmlConverter.class`
+* **Diagnóstico del Problema:**
+  * En informes donde el usuario pegaba capturas o imágenes dentro de una viñeta o lista numerada en Summernote (ej. informe `id = 467`, obligación 12: `<li><span>...</span><img src="/combinacion/ImageServlet?id=..."></li>`), el documento Word generado (`Informe de Supervisión` e `Informe de Gestión`) mostraba el texto de la viñeta pero **omitía por completo las imágenes**.
+  * **Causa Raíz:** `HtmlToWordXmlConverter.processList` invocaba `processInlineChildren(li, ...)` sin propagar `maxImageWidth` y `processInlineNode` no contemplaba el caso `tag.equals("img")`, descartando silenciosamente cualquier `<img>` dentro de un `<li>` o etiqueta inline.
+* **Solución Implementada:**
+  * En `HtmlToWordXmlConverter.processList`, cuando un `<li>` contiene imágenes o bloques internos (`hasBlockDescendant(li)`), se separa el contenido inline de las imágenes/bloques mediante `flushListInlineGroup`, emitiendo las imágenes en su propio párrafo centrado válido (`processNodeAsBlock` → `processImage`) y manteniendo el texto restante con la sangría de la lista.
+  * Se extrajo `buildImageRunXml(...)` para que `processInlineNode` también soporte `<img>` en caso de que aparezca dentro de nodos inline (`<span>`, `<b>`, etc.).
+  * **Verificación:** Se compiló con Maven (`BUILD SUCCESS`) y se regeneraron los `.docx` del informe `467` (Supervisión y Gestión), confirmando **2 imágenes incrustadas (`pics=2`)** y estructura OpenXML válida (`bad_tc=0`) en ambos documentos.
+
+
 
 
